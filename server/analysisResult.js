@@ -43,7 +43,8 @@ function assembleAnalysisResult(analysis, { mode, missingSignals = [] }) {
       overallGrade: scoreGrade(dis.overall),
       dimensions: dis.dimensions,
       dimensionGrades: Object.fromEntries(
-        Object.entries(dis.dimensions).map(([k, v]) => [k, scoreGrade(v)])
+        // A dimension that was not measured (null) gets no grade, not an A.
+        Object.entries(dis.dimensions).map(([k, v]) => [k, v == null ? null : scoreGrade(v)])
       ),
       flags,
       // Openness Score — second panel

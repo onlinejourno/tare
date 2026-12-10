@@ -194,33 +194,34 @@ const PERF_TIERS = {
   ttfb: [600, 1000, 2000],    // Time to First Byte (ms)
 };
 
+// Deduction per tier, matching PERF_TIERS. The last step is the most a metric
+// can take; together 80, so a fully measured page scores 20..100.
+const PERF_DEDUCTIONS = { lcp: [12, 25, 35], tbt: [8, 15, 25], ttfb: [5, 10, 20] };
+const PERF_MAX_DEDUCTION = Object.fromEntries(Object.entries(PERF_DEDUCTIONS).map(([k, steps]) => [k, steps[2]]));
+
+function perfDeduction(metric, value) {
+  const [ok, degraded, severe] = PERF_TIERS[metric];
+  const steps = PERF_DEDUCTIONS[metric];
+  if (value > severe)   return steps[2];
+  if (value > degraded) return steps[1];
+  if (value > ok)       return steps[0];
+  return 0;
+}
+
+// Returns null when no performance metric was measured: an unmeasured
+// dimension is "not measured", never a perfect 100. When only some metrics
+// were measured, the deductions of the measured ones are scaled up to the
+// full 80-point range, so a missing metric is neither a free pass nor a
+// penalty.
 function performanceImpactScore(analysis) {
-  let score = 100;
-  const pm = analysis.performanceMetrics;
-  if (!pm || Object.values(pm).every(v => v === null)) return score;
+  const pm = analysis.performanceMetrics || {};
+  const measured = ['lcp', 'tbt', 'ttfb'].filter(k => typeof pm[k] === 'number' && Number.isFinite(pm[k]));
+  if (measured.length === 0) return null;
 
-  // LCP (Largest Contentful Paint) — main article headline/image load time
-  if (pm.lcp !== null) {
-    if      (pm.lcp > PERF_TIERS.lcp[2]) score -= 35;
-    else if (pm.lcp > PERF_TIERS.lcp[1]) score -= 25;
-    else if (pm.lcp > PERF_TIERS.lcp[0]) score -= 12;
-  }
-
-  // TBT (Total Blocking Time) — how long ad/tracker scripts block interactivity
-  if (pm.tbt !== null) {
-    if      (pm.tbt > PERF_TIERS.tbt[2]) score -= 25;
-    else if (pm.tbt > PERF_TIERS.tbt[1]) score -= 15;
-    else if (pm.tbt > PERF_TIERS.tbt[0]) score -= 8;
-  }
-
-  // TTFB (Time to First Byte) — server response speed
-  if (pm.ttfb !== null) {
-    if      (pm.ttfb > PERF_TIERS.ttfb[2]) score -= 20;
-    else if (pm.ttfb > PERF_TIERS.ttfb[1]) score -= 10;
-    else if (pm.ttfb > PERF_TIERS.ttfb[0]) score -= 5;
-  }
-
-  return clamp(score);
+  const deducted = measured.reduce((sum, k) => sum + perfDeduction(k, pm[k]), 0);
+  const possible = measured.reduce((sum, k) => sum + PERF_MAX_DEDUCTION[k], 0);
+  const fullRange = PERF_MAX_DEDUCTION.lcp + PERF_MAX_DEDUCTION.tbt + PERF_MAX_DEDUCTION.ttfb;
+  return clamp(Math.round(100 - deducted * (fullRange / possible)));
 }
 
 // ── Dimension 6: Openness Score ───────────────────────────────────────────────
@@ -243,6 +244,9 @@ function opennessDimensionScore(analysis) {
 //   Openness (12%)                  — access, participation, AI editorial control
 //   Performance (8%)                — LCP, TBT, TTFB
 //
+// A dimension that was not measured (null) is excluded and the other weights
+// are rescaled, so it is never counted as a perfect score.
+//
 // Higher = more reader-respecting. Below 40 = structurally incompatible with
 // the publication's democratic function.
 
@@ -254,14 +258,19 @@ function democraticInfrastructureScore(analysis) {
   const performance     = performanceImpactScore(analysis);
   const openness        = opennessDimensionScore(analysis);
 
-  const composite = Math.round(
-    surveillance   * 0.25 +
-    adTech         * 0.20 +
-    bloat          * 0.18 +
-    consentPaywall * 0.17 +
-    openness       * 0.12 +
-    performance    * 0.08
-  );
+  // A dimension that could not be measured is null. It is left out of the
+  // composite and the remaining weights are rescaled to 100%, so it neither
+  // lifts nor drags the headline score.
+  const weighted = [
+    [surveillance,   0.25],
+    [adTech,         0.20],
+    [bloat,          0.18],
+    [consentPaywall, 0.17],
+    [openness,       0.12],
+    [performance,    0.08],
+  ].filter(([v]) => v !== null && v !== undefined);
+  const weightSum = weighted.reduce((sum, [, w]) => sum + w, 0);
+  const composite = Math.round(weighted.reduce((sum, [v, w]) => sum + v * w, 0) / weightSum);
 
   return {
     overall: clamp(composite),

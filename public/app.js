@@ -163,8 +163,14 @@ function renderResults(data, jobId) {
 
   const dims  = scores.dimensions || {};
   $('dim-grid').innerHTML = Object.entries(DIM_LABELS).map(([key, label]) => {
+    if (!(key in dims)) return '';     // skip dimensions not returned by scorer
     const s = dims[key];
-    if (s == null) return '';          // skip dimensions not returned by scorer
+    if (s == null) {                   // returned but not measured on this run
+      return `<div class="dim-row">
+      <div class="dim-label">${esc(label)}</div>
+      <div class="dim-score" style="color:#6b7280">not measured</div>
+    </div>`;
+    }
     const col = scoreColor(s);
     return `<div class="dim-row">
       <div class="dim-label">${esc(label)}</div>

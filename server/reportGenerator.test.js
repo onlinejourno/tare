@@ -59,3 +59,29 @@ describe('generateHtmlReport six-dimension breakdown', () => {
     assert.ok(html.includes(scoreGrade(65).label)); // "Moderate"
   });
 });
+
+describe('generateHtmlReport unmeasured performance', () => {
+  // TBT used to render as "0ms ... Good" on every page because it was never
+  // actually recorded. An unmeasured metric must read "not measured".
+  test('null LCP and TBT read "not measured", never 0ms or Good', () => {
+    const r = fixtureResult();
+    r.performanceMetrics = { lcp: null, tbt: null, ttfb: 500 };
+    r.scores.dimensions.performance = null;
+    const html = generateHtmlReport(r);
+    const perf = html.slice(html.indexOf('Performance Metrics'));
+    assert.match(perf, /LCP \(Largest Contentful Paint\)<\/td><td[^>]*>not measured/);
+    assert.match(perf, /TBT \(Total Blocking Time\)<\/td><td[^>]*>not measured/);
+    assert.ok(!/TBT[^<]*<\/td><td[^>]*>0ms/.test(perf), 'TBT must not render as 0ms');
+    assert.match(perf, /TTFB[^<]*<\/td><td[^>]*>500ms/);
+  });
+
+  test('an unmeasured dimension reads "not measured", not 0/100', () => {
+    const r = fixtureResult();
+    r.scores.dimensions.performance = null;
+    const html = generateHtmlReport(r);
+    const label = DIMENSION_META.performance.label;
+    const row = html.slice(html.indexOf(`>${label}</td>`), html.indexOf('</tr>', html.indexOf(`>${label}</td>`)));
+    assert.ok(row.includes('not measured'), 'performance row must say not measured');
+    assert.ok(!row.includes('0/100'), 'performance row must not show a number');
+  });
+});

@@ -149,6 +149,13 @@ Rationale: comparability requires same six dimensions at same weights across bot
 - B (reweight five dimensions) rejected — changes composite formula. Scores not comparable across modes.
 - C keeps dimension at 8% weight with real TTFB signal.
 
+Update (Dec 2026): an unmeasured metric no longer counts as a pass. The
+Performance score is built from the metrics that were measured, with their
+deductions scaled to the full range, so a TTFB-only run is judged on TTFB alone
+rather than getting free full marks for LCP and TBT. If no performance metric
+was measured at all, the dimension is null ("not measured") and is left out of
+the composite, with the other weights rescaled.
+
 Collection:
 ```js
 const t = performance.timing;
