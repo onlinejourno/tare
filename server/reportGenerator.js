@@ -90,7 +90,17 @@ function generateHtmlReport(data) {
   // ── Dimension score bars ──────────────────────────────────────────────────────
   const dims = scores.dimensions || {};
   const dimRows = Object.entries(DIMENSION_META).map(([key, meta]) => {
-    const s = dims[key] ?? 0;
+    const s = dims[key];
+    if (s == null) {
+      // Not measured on this run: say so; never draw it as 0 or 100.
+      return `<tr>
+      <td style="padding:.5rem .75rem;font-size:.85rem;font-weight:600;white-space:nowrap">${meta.label}</td>
+      <td style="padding:.5rem .75rem;width:100%">
+        <div style="font-size:.75rem;color:#6b7280">${meta.description}</div>
+      </td>
+      <td style="padding:.5rem .75rem;font-size:.85rem;color:#6b7280;white-space:nowrap">not measured</td>
+    </tr>`;
+    }
     const col = scoreColor(s);
     return `<tr>
       <td style="padding:.5rem .75rem;font-size:.85rem;font-weight:600;white-space:nowrap">${meta.label}</td>
@@ -209,16 +219,21 @@ function generateHtmlReport(data) {
     const lcpColor  = tierColor(pm.lcp,  [PERF_TIERS.lcp[0],  PERF_TIERS.lcp[1]]);
     const tbtColor  = tierColor(pm.tbt,  [PERF_TIERS.tbt[0],  PERF_TIERS.tbt[1]]);
     const ttfbColor = tierColor(pm.ttfb, [PERF_TIERS.ttfb[0], PERF_TIERS.ttfb[1]]);
+    // A metric the browser could not record is null and is shown as
+    // "not measured", never as a 0 ms "Good".
+    const perfRow = (label, v, color, rate) => (v == null
+      ? `<tr><td style="padding:.4rem .75rem;color:#6b7280">${label}</td><td style="padding:.4rem .75rem;color:#6b7280">not measured</td><td></td></tr>`
+      : `<tr><td style="padding:.4rem .75rem;color:#6b7280">${label}</td><td style="padding:.4rem .75rem;font-weight:700;color:${color}">${v}ms</td><td style="padding:.4rem .75rem;color:#9ca3af;font-size:.8rem">${rate(v)}</td></tr>`);
     perfHtml = `
     <h2 style="font-size:1.1rem;font-weight:700;margin:1.5rem 0 .75rem;border-bottom:2px solid #f3f4f6;padding-bottom:.4rem">
       ⚡ Performance Metrics
     </h2>
     <table style="width:100%;border-collapse:collapse;font-size:.85rem">
-      ${pm.lcp  !== null ? `<tr><td style="padding:.4rem .75rem;color:#6b7280">LCP (Largest Contentful Paint)</td><td style="padding:.4rem .75rem;font-weight:700;color:${lcpColor}">${pm.lcp}ms</td><td style="padding:.4rem .75rem;color:#9ca3af;font-size:.8rem">${pm.lcp > 4000 ? 'Poor' : pm.lcp > 2500 ? 'Needs improvement' : 'Good'} (Core Web Vital)</td></tr>` : ''}
-      ${pm.tbt  !== null ? `<tr><td style="padding:.4rem .75rem;color:#6b7280">TBT (Total Blocking Time)</td><td style="padding:.4rem .75rem;font-weight:700;color:${tbtColor}">${pm.tbt}ms</td><td style="padding:.4rem .75rem;color:#9ca3af;font-size:.8rem">${pm.tbt > 600 ? 'Poor' : pm.tbt > 300 ? 'Needs improvement' : 'Good'}</td></tr>` : ''}
-      ${pm.ttfb !== null ? `<tr><td style="padding:.4rem .75rem;color:#6b7280">TTFB (Time to First Byte)</td><td style="padding:.4rem .75rem;font-weight:700;color:${ttfbColor}">${pm.ttfb}ms</td><td style="padding:.4rem .75rem;color:#9ca3af;font-size:.8rem">${pm.ttfb > 1800 ? 'Poor' : pm.ttfb > 800 ? 'Needs improvement' : 'Good'}</td></tr>` : ''}
-      ${pm.fcp  !== null ? `<tr><td style="padding:.4rem .75rem;color:#6b7280">FCP (First Contentful Paint)</td><td style="padding:.4rem .75rem;font-weight:600">${pm.fcp}ms</td><td></td></tr>` : ''}
-      ${pm.pageLoad !== null ? `<tr><td style="padding:.4rem .75rem;color:#6b7280">Full Page Load</td><td style="padding:.4rem .75rem;font-weight:600">${pm.pageLoad}ms</td><td></td></tr>` : ''}
+      ${perfRow('LCP (Largest Contentful Paint)', pm.lcp, lcpColor, v => `${v > 4000 ? 'Poor' : v > 2500 ? 'Needs improvement' : 'Good'} (Core Web Vital)`)}
+      ${perfRow('TBT (Total Blocking Time)', pm.tbt, tbtColor, v => v > 600 ? 'Poor' : v > 300 ? 'Needs improvement' : 'Good')}
+      ${perfRow('TTFB (Time to First Byte)', pm.ttfb, ttfbColor, v => v > 1800 ? 'Poor' : v > 800 ? 'Needs improvement' : 'Good')}
+      ${pm.fcp  != null ? `<tr><td style="padding:.4rem .75rem;color:#6b7280">FCP (First Contentful Paint)</td><td style="padding:.4rem .75rem;font-weight:600">${pm.fcp}ms</td><td></td></tr>` : ''}
+      ${pm.pageLoad != null ? `<tr><td style="padding:.4rem .75rem;color:#6b7280">Full Page Load</td><td style="padding:.4rem .75rem;font-weight:600">${pm.pageLoad}ms</td><td></td></tr>` : ''}
     </table>`;
   }
 

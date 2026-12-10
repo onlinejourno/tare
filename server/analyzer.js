@@ -110,28 +110,91 @@ async function measureConsentTiming(page, thirdPartyRequestTimes) {
 }
 
 // ── Performance metrics ──────────────────────────────────────────────────────
+// Chromium reports Largest Contentful Paint and long tasks ONLY to a
+// PerformanceObserver; performance.getEntriesByType() returns an empty list
+// for both. Reading them that way made every page's TBT "0 ms — Good" and
+// left LCP unmeasured. So an observer is installed before any page script
+// runs (context.addInitScript) with `buffered: true`, and the entries are
+// read back from window.__tarePerf after the page settles.
+//
+// A metric that could not be observed is null ("not measured"), never 0:
+// a zero would be scored and shown as a perfect result.
+
+const PERF_OBSERVER_SCRIPT = `(() => {
+  if (window !== window.top || window.__tarePerf) return;
+  const rec = { lcp: null, longTasks: [], lcpObserved: false, longTaskObserved: false };
+  Object.defineProperty(window, '__tarePerf', { value: rec, enumerable: false });
+  const types = (typeof PerformanceObserver !== 'undefined' && PerformanceObserver.supportedEntryTypes) || [];
+  try {
+    if (types.includes('largest-contentful-paint')) {
+      new PerformanceObserver((list) => {
+        const entries = list.getEntries();
+        if (entries.length) rec.lcp = entries[entries.length - 1].startTime;
+      }).observe({ type: 'largest-contentful-paint', buffered: true });
+      rec.lcpObserved = true;
+    }
+  } catch (e) {}
+  try {
+    if (types.includes('longtask')) {
+      new PerformanceObserver((list) => {
+        for (const t of list.getEntries()) rec.longTasks.push(t.duration);
+      }).observe({ type: 'longtask', buffered: true });
+      rec.longTaskObserved = true;
+    }
+  } catch (e) {}
+})();`;
+
+const UNMEASURED_PERF = Object.freeze({ ttfb: null, domContentLoaded: null, pageLoad: null, fcp: null, lcp: null, tbt: null });
+
+/**
+ * Turn what the page recorded into the metrics shape. Pure, so it is testable
+ * without a browser.
+ *
+ * @param {object} raw
+ * @param {object} [raw.nav]   - navigation timing fields (requestStart, ...)
+ * @param {number|null} [raw.fcp] - first-contentful-paint startTime
+ * @param {object|null} [raw.observed] - window.__tarePerf, or null when the
+ *   observer script never ran
+ */
+function summarisePerformance({ nav = {}, fcp = null, observed = null } = {}) {
+  const lcp = observed && observed.lcpObserved && typeof observed.lcp === 'number'
+    ? Math.round(observed.lcp) : null;
+  // TBT is only a measurement when the long-task observer actually ran. An
+  // empty list from a running observer is a real 0; no observer is null.
+  const tbt = observed && observed.longTaskObserved && Array.isArray(observed.longTasks)
+    ? Math.round(observed.longTasks.reduce((sum, d) => sum + Math.max(0, d - 50), 0))
+    : null;
+  return {
+    ttfb:             nav.responseStart ? Math.round(nav.responseStart - nav.requestStart) : null,
+    domContentLoaded: nav.domContentLoadedEventEnd ? Math.round(nav.domContentLoadedEventEnd - nav.requestStart) : null,
+    pageLoad:         nav.loadEventEnd ? Math.round(nav.loadEventEnd - nav.requestStart) : null,
+    fcp:              typeof fcp === 'number' ? Math.round(fcp) : null,
+    lcp,
+    tbt,
+  };
+}
 
 async function collectPerformanceMetrics(page) {
   try {
-    return await page.evaluate(() => {
-      const nav        = performance.getEntriesByType('navigation')[0] || {};
-      const paint      = performance.getEntriesByType('paint');
-      const fcp        = paint.find(p => p.name === 'first-contentful-paint');
-      const lcpEntries = performance.getEntriesByType('largest-contentful-paint');
-      const lcp        = lcpEntries.length > 0 ? lcpEntries[lcpEntries.length - 1] : null;
-      const longTasks  = performance.getEntriesByType('longtask');
-      const tbt        = longTasks.reduce((sum, t) => sum + Math.max(0, t.duration - 50), 0);
+    const raw = await page.evaluate(() => {
+      const n   = performance.getEntriesByType('navigation')[0] || {};
+      const fcp = performance.getEntriesByType('paint').find(p => p.name === 'first-contentful-paint');
+      const rec = window.__tarePerf || null;
       return {
-        ttfb:             nav.responseStart     ? Math.round(nav.responseStart - nav.requestStart) : null,
-        domContentLoaded: nav.domContentLoadedEventEnd ? Math.round(nav.domContentLoadedEventEnd - nav.requestStart) : null,
-        pageLoad:         nav.loadEventEnd      ? Math.round(nav.loadEventEnd - nav.requestStart) : null,
-        fcp:              fcp ? Math.round(fcp.startTime) : null,
-        lcp:              lcp ? Math.round(lcp.startTime) : null,
-        tbt:              Math.round(tbt),
+        nav: {
+          requestStart: n.requestStart, responseStart: n.responseStart,
+          domContentLoadedEventEnd: n.domContentLoadedEventEnd, loadEventEnd: n.loadEventEnd,
+        },
+        fcp: fcp ? fcp.startTime : null,
+        observed: rec ? {
+          lcp: rec.lcp, longTasks: rec.longTasks.slice(),
+          lcpObserved: rec.lcpObserved, longTaskObserved: rec.longTaskObserved,
+        } : null,
       };
     });
+    return summarisePerformance(raw);
   } catch {
-    return { ttfb: null, domContentLoaded: null, pageLoad: null, fcp: null, lcp: null, tbt: 0 };
+    return { ...UNMEASURED_PERF };
   }
 }
 
@@ -216,6 +279,9 @@ async function analyzeUrl(url, emitProgress) {
       userAgent: BROWSER_UA,
       viewport: { width: 1280, height: 800 },
     });
+
+    // Must be in place before navigation so the observers see the whole load.
+    await context.addInitScript(PERF_OBSERVER_SCRIPT);
 
     const page = await context.newPage();
 
@@ -510,4 +576,4 @@ function classifyRequests(urls) {
   return Array.from(seen.values());
 }
 
-module.exports = { analyzeUrl, classifyRequests };
+module.exports = { analyzeUrl, classifyRequests, collectPerformanceMetrics, summarisePerformance, PERF_OBSERVER_SCRIPT };

@@ -264,12 +264,32 @@ describe('pageBloatScore', () => {
 // ── Dimension 5: Performance Impact ──────────────────────────────────────────
 
 describe('performanceImpactScore', () => {
-  test('all-null metrics score 100 (no data, no penalty)', () => {
-    assert.equal(performanceImpactScore(cleanAnalysis()), 100);
+  // Unmeasured is "not measured" (null), never a perfect 100. Until Dec 2026
+  // every page's TBT was an empty list read as 0 ms, and an all-null run
+  // scored 100 here, lifting the headline grade.
+  test('all-null metrics are not measured (null), not 100', () => {
+    assert.equal(performanceImpactScore(cleanAnalysis()), null);
   });
 
-  test('missing performanceMetrics scores 100', () => {
-    assert.equal(performanceImpactScore(cleanAnalysis({ performanceMetrics: null })), 100);
+  test('missing performanceMetrics is not measured (null), not 100', () => {
+    assert.equal(performanceImpactScore(cleanAnalysis({ performanceMetrics: null })), null);
+    assert.equal(performanceImpactScore(cleanAnalysis({ performanceMetrics: {} })), null);
+  });
+
+  test('undefined metrics count as not measured, not as a pass', () => {
+    assert.equal(performanceImpactScore(cleanAnalysis({ performanceMetrics: { ttfb: undefined } })), null);
+  });
+
+  test('a missing metric is neither a free pass nor a penalty: measured deductions scale to the full range', () => {
+    // TTFB alone in the worst tier takes the whole 80 points, as a fully
+    // measured worst-tier page does.
+    assert.equal(performanceImpactScore(cleanAnalysis({ performanceMetrics: { lcp: null, tbt: null, ttfb: 2500 } })), 20);
+    // LCP 3000 (12 of 35) with TBT unmeasured: 12 * 80/55 = 17.5 -> 83, not 88.
+    assert.equal(performanceImpactScore(cleanAnalysis({ performanceMetrics: { lcp: 3000, tbt: null, ttfb: 500 } })), 83);
+  });
+
+  test('a measured TBT of 0 is still a real measurement', () => {
+    assert.equal(performanceImpactScore(cleanAnalysis({ performanceMetrics: { lcp: 1000, tbt: 0, ttfb: 100 } })), 100);
   });
 
   test('golden mid-range fixture: LCP 3000 (12) + TBT 500 (15) + TTFB 700 (5) → 68', () => {
@@ -301,24 +321,36 @@ describe('opennessDimensionScore', () => {
 // openness 12%, performance 8%.
 
 describe('democraticInfrastructureScore', () => {
-  test('clean analysis without openness data scores 94 (openness fallback 50)', () => {
-    // 100*.25 + 100*.20 + 100*.18 + 100*.17 + 50*.12 + 100*.08 = 94
+  test('clean analysis without openness or performance data: performance is excluded, not 100', () => {
+    // performance unmeasured -> excluded; remaining weights sum to .92:
+    // (100*.25 + 100*.20 + 100*.18 + 100*.17 + 50*.12) / .92 = 93.48 -> 93
     const result = democraticInfrastructureScore(cleanAnalysis());
-    assert.equal(result.overall, 94);
+    assert.equal(result.overall, 93);
     assert.deepEqual(result.dimensions, {
       surveillance: 100,
       adTechDepth: 100,
       consentPaywallIntegrity: 100,
       pageBloat: 100,
       openness: 50,
-      performance: 100,
+      performance: null,
     });
   });
 
+  test('an unmeasured performance dimension cannot lift a poor page', () => {
+    // A page that measured badly elsewhere must not gain from "no data".
+    const base = { openness: { overall: 40 }, consentAudit: { consentBannerDetected: false, trackersFireBeforeConsent: false, preConsentThirdPartyCount: 0 } };
+    const unmeasured = democraticInfrastructureScore(cleanAnalysis(base));
+    const perfect    = democraticInfrastructureScore(cleanAnalysis({ ...base, performanceMetrics: { lcp: 1000, tbt: 0, ttfb: 100 } }));
+    assert.equal(unmeasured.dimensions.performance, null);
+    assert.equal(perfect.dimensions.performance, 100);
+    assert.ok(unmeasured.overall < perfect.overall, `unmeasured ${unmeasured.overall} must score below measured-perfect ${perfect.overall}`);
+  });
+
   test('openness weight is 12%: perfect site with openness 0 scores 88', () => {
-    const result = democraticInfrastructureScore(cleanAnalysis({ openness: { overall: 0 } }));
+    const measured = { performanceMetrics: { lcp: 1000, tbt: 0, ttfb: 100 } };
+    const result = democraticInfrastructureScore(cleanAnalysis({ ...measured, openness: { overall: 0 } }));
     assert.equal(result.overall, 88);
-    const perfect = democraticInfrastructureScore(cleanAnalysis({ openness: { overall: 100 } }));
+    const perfect = democraticInfrastructureScore(cleanAnalysis({ ...measured, openness: { overall: 100 } }));
     assert.equal(perfect.overall, 100);
   });
 
